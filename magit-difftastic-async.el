@@ -41,35 +41,61 @@
   (eq job (gethash (magit-difftastic--async-job-key job)
                    magit-difftastic--async-jobs)))
 
+(defmacro magit-difftastic--async-with-toplevel-timers (&rest body)
+  "Evaluate BODY against top-level `timer-list' and `timer-idle-list'.
+Keep BODY strictly to timer primitives so timers remain suspended while
+callers like TRAMP's `with-tramp-suspended-timers' are active."
+  (declare (indent 0) (debug t))
+  `(let ((timer-list (default-toplevel-value 'timer-list))
+         (timer-idle-list (default-toplevel-value 'timer-idle-list)))
+     (unwind-protect
+         (progn ,@body)
+       (set-default-toplevel-value 'timer-list timer-list)
+       (set-default-toplevel-value 'timer-idle-list timer-idle-list))))
+
+(defun magit-difftastic--async-timer-live-p (timer list-sym)
+  "Return non-nil when TIMER is still active on LIST-SYM."
+  (and timer
+       (or (not (timerp timer))
+           (memq timer (default-toplevel-value list-sym))
+           (memq timer (symbol-value list-sym)))))
+
 (defun magit-difftastic--async-schedule ()
   "Arrange a deferred scheduler turn."
-  (unless magit-difftastic--async-timer
+  (unless (magit-difftastic--async-timer-live-p
+           magit-difftastic--async-timer 'timer-list)
     (let ((token (list t)))
       (setq magit-difftastic--async-token token
             magit-difftastic--async-timer
-            (run-at-time 0.01 nil #'magit-difftastic--async-drive token)))))
+            (magit-difftastic--async-with-toplevel-timers
+              (run-at-time 0.01 nil #'magit-difftastic--async-drive token))))))
 
 (defun magit-difftastic--async-idle ()
   "Arrange the start of a background batch."
   (unless (or magit-difftastic--async-ready
-              magit-difftastic--async-idle-timer)
+              (magit-difftastic--async-timer-live-p
+               magit-difftastic--async-idle-timer 'timer-idle-list))
     (let ((token (list t)))
       (setq magit-difftastic--async-idle-token token
             magit-difftastic--async-idle-timer
-            (run-with-idle-timer
-             magit-difftastic--async-idle-delay nil
-             (lambda ()
-               (when (eq token magit-difftastic--async-idle-token)
-                 (setq magit-difftastic--async-idle-timer nil
-                       magit-difftastic--async-idle-token nil
-                       magit-difftastic--async-ready t)
-                 (magit-difftastic--async-schedule))))))))
+            (magit-difftastic--async-with-toplevel-timers
+              (run-with-idle-timer
+               magit-difftastic--async-idle-delay nil
+               (lambda ()
+                 (when (eq token magit-difftastic--async-idle-token)
+                   (setq magit-difftastic--async-idle-timer nil
+                         magit-difftastic--async-idle-token nil
+                         magit-difftastic--async-ready t)
+                   (magit-difftastic--async-schedule)))))))))
 
 (defun magit-difftastic--async-stop-timers ()
   "Cancel scheduler timers and reset batch readiness."
-  (dolist (timer (list magit-difftastic--async-timer
-                       magit-difftastic--async-idle-timer))
-    (when timer (cancel-timer timer)))
+  (when (or magit-difftastic--async-timer
+            magit-difftastic--async-idle-timer)
+    (magit-difftastic--async-with-toplevel-timers
+      (dolist (timer (list magit-difftastic--async-timer
+                           magit-difftastic--async-idle-timer))
+        (when timer (cancel-timer timer)))))
   (setq magit-difftastic--async-timer nil
         magit-difftastic--async-idle-timer nil
         magit-difftastic--async-token nil
