@@ -6,10 +6,14 @@
 ;;; Code:
 
 (eval-and-compile
-  (let ((load-path (cons (expand-file-name
-                         "test" (file-name-directory
-                                 (locate-library "magit-difftastic")))
-                        load-path)))
+  (let* ((this-file (or load-file-name
+                        (bound-and-true-p byte-compile-current-file)))
+         (test-dir (if this-file
+                       (file-name-directory this-file)
+                     (expand-file-name
+                      "test" (file-name-directory
+                              (locate-library "magit-difftastic")))))
+         (load-path (cons test-dir load-path)))
     (require 'magit-difftastic-test)
     (require 'magit-difftastic-async-test)))
 
