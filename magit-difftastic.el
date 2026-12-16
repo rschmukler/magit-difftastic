@@ -2185,11 +2185,24 @@ section displays even when difft's text display merges several JSON chunks."
   "Regexp matching the ` --- LANG' or ` --- Text (...)' trailer of a chunk header.
 Fallback for `difftastic--chunk-regexp' when the path begins with whitespace.")
 
+(defconst magit-difftastic--chunk-header-limit-re
+  (rx bos (not " ") (*? nonl)
+      (optional " --- " (+ digit) "/" (+ digit))
+      " --- Text ("
+      (+ (not (any ")\n")))
+      "exceeded DFT_" (+ (any "A-Z_")) "_LIMIT)"
+      eol)
+  "Regexp matching a difftastic `Text (... exceeded DFT_*_LIMIT)' chunk header.
+Fallback for `difftastic--chunk-regexp', whose `DFT_BYTE_LIMIT' pattern
+requires two fractional digits while difft emits one (e.g. `1.9 MiB').")
+
 (defun magit-difftastic--chunk-header-line-p (header-re line)
   "Return non-nil when LINE is a difftastic chunk header.
-Tries HEADER-RE first; falls back to the trailer regexp for lines starting with
-whitespace, which `difftastic--chunk-regexp' incorrectly rejects."
+Tries HEADER-RE first; falls back for lines starting with whitespace or
+`Text (... exceeded DFT_*_LIMIT)' headers that `difftastic--chunk-regexp'
+rejects."
   (or (string-match-p header-re line)
+      (string-match-p magit-difftastic--chunk-header-limit-re line)
       ;; `difftastic--chunk-regexp' anchors the filename group with
       ;; `(not " ")', so it never matches a path that begins with a space.
       ;; Detect those with the trailer regexp instead.
